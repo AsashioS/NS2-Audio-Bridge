@@ -6,7 +6,11 @@ Hear Nintendo Switch 2 and PC audio together through the same headphones or spea
 
 ## How it works
 
-The app temporarily routes your PC’s Bluetooth adapter through a local USB/IP connection. When it detects the A2DP configuration that Switch 2 rejected in testing, it replaces the 96 ms Flush Timeout with a 672-byte MTU. Windows receives, decodes and mixes the audio. Closing the app restores normal Bluetooth.
+**Why the original Switch setup falls short.** On the original Switch, an app like Bluetooth Audio Receiver could ask Windows to open the Bluetooth audio connection. Windows handles the A2DP negotiation. Its [audio playback API](https://learn.microsoft.com/en-us/uwp/api/windows.media.audio.audioplaybackconnection) lets an app open the connection but gives it no control over the media-channel settings.
+
+**What the packet trace revealed.** Switch 2 had already paired and accepted 48 kHz SBC audio. Just before streaming began, it rejected the Windows L2CAP media-channel request containing a **96 ms Flush Timeout**. No audio packets arrived.
+
+NS2 Audio Bridge temporarily routes the existing Bluetooth adapter through a local USB/IP connection. It replaces that one option in the matching request with a **672-byte MTU**, keeping the packet length unchanged. In our test on the same hardware, Switch 2 accepted the revised request and began sending game audio. Windows still decodes and mixes the sound. Closing the app restores normal Bluetooth.
 
 ## Installation and first connection
 

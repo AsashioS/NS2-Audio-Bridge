@@ -6,7 +6,11 @@
 
 ## 工作原理
 
-程序通过本机 USB/IP 临时接入电脑的蓝牙适配器。检测到实测中被 Switch 2 拒绝的 A2DP 媒体通道配置时，程序会将 96 毫秒的 Flush Timeout 替换为 672 字节的 MTU。Windows 负责接收、解码和混音。关闭程序后，蓝牙恢复正常工作。
+**为什么初代 Switch 能用的接收软件解决不了这个问题？** 用初代 Switch 时，在电脑上打开 Bluetooth Audio Receiver 这类软件就能接收游戏声。软件通过 [Windows 音频接收接口](https://learn.microsoft.com/zh-cn/uwp/api/windows.media.audio.audioplaybackconnection)请求建立连接，具体的 A2DP 协商由系统完成。这个接口没有提供修改媒体通道参数的选项。
+
+**抓包显示，连接失败发生在配置音频传输通道时。** 此时 Switch 2 已完成配对，也接受了 48 kHz SBC 编码。随后，Windows 发出的 L2CAP 媒体通道配置请求中包含 **96 毫秒的 Flush Timeout**。Switch 2 拒绝了这条请求，电脑没收到任何音频包。
+
+NS2 Audio Bridge 通过本机 USB/IP 临时接入现有蓝牙适配器。匹配到这条请求时，程序只把上述选项等长替换为 **672 字节的 MTU**。在同一套硬件上复测时，Switch 2 接受了修改后的请求，开始发送游戏音频。解码和混音仍由 Windows 完成，关闭程序后蓝牙恢复正常。
 
 ## 安装与首次连接
 
