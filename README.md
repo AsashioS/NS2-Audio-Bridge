@@ -6,10 +6,11 @@ Play Nintendo Switch 2 audio through a Windows 11 PC over Bluetooth. The goal is
 to hear your game and desktop audio together on the same speakers or headphones,
 using the PC's existing Bluetooth adapter.
 
-**Development status** — The public code currently contains the protocol library
-and an offline test suite. A local research prototype has played real game audio
-through Windows. The desktop app and the live Bluetooth transport are still in
-development. There is no installer yet.
+**Development preview** — The Windows app, local relay, audio helpers and
+offline tests are available in source form. Live use requires a prepared
+Bluetooth adapter, a paired console with its audio source enabled, and
+compatible USB/IP drivers. There is no general-purpose installer yet.
+See [development and hardware prerequisites](DEVELOPMENT.md).
 
 ## Why a bridge?
 
@@ -37,22 +38,24 @@ With the .NET 10 SDK, run from the repository root.
 
 ```sh
 dotnet run --project tests/Bridge.Protocol.Tests -c Release
+dotnet run --project tests/Bridge.Transport.Tests -c Release
 ```
 
 The tests generate synthetic HCI traffic in memory. They exercise both connection
 directions, split and combined transfers, disconnects, handle reuse and unrelated
 traffic. They require no Bluetooth hardware, administrator access or packet captures.
 
-## Planned Windows app
+## Windows app
 
-1. Select a paired console and start a local bridge session.
+1. Start reception with one paired console. Approve the Windows elevation prompt.
 2. Route the existing adapter through a temporary local USB/IP transport.
    Switching can briefly disconnect Bluetooth peripherals.
 3. Let Windows receive the audio via `AudioPlaybackConnection` and mix it
    with desktop audio on the current output.
-4. Release the virtual connection and restore the normal adapter path on exit.
+4. Minimize to the tray to keep listening. Stop reception or close the window
+   to release the virtual connection and restore the normal adapter path.
 
-The research prototype builds on [WPods](https://github.com/FPNDev/wpods),
+The project uses [WPods](https://github.com/FPNDev/wpods),
 [usbipd-win](https://github.com/dorssel/usbipd-win) and
 [usbip-win2](https://github.com/vadimgrn/usbip-win2).
 The offline checks run independently of those projects.

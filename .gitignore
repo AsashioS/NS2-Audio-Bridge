@@ -7,9 +7,15 @@
 !/src/
 /src/*
 !/src/Bridge.Protocol/
+!/src/Bridge.Transport/
+!/src/Bridge.Desktop/
+!/src/Bridge.Windows/
+!/build.ps1
+!/DEVELOPMENT.md
 !/tests/
 /tests/*
 !/tests/Bridge.Protocol.Tests/
+!/tests/Bridge.Transport.Tests/
 
 **/bin/
 **/obj/
