@@ -6,6 +6,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Profiles.ps1')
+. (Join-Path $PSScriptRoot 'Hardware.ps1')
 $serverExe = Join-Path $env:ProgramFiles 'usbipd-win\usbipd.exe'
 $clientExe = Join-Path $env:ProgramFiles 'USBip\usbip.exe'
 function State {
@@ -21,31 +22,23 @@ function Cancelled {
     (Test-Path -LiteralPath "$dir\stop") -or !(Get-Process -Id $Owner -ErrorAction SilentlyContinue)
 }
 function Check-Host {
-    $config = Get-Content (Join-Path $PSScriptRoot 'adapter.local.json') -Raw | ConvertFrom-Json
-    if ($config.Hardware -notmatch '^USB\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})$') { throw 'Radio' }
-    $script:product = $Matches[1] + $Matches[2]
-    $script:hardware = $config.Hardware
-    if (!(Test-Path $serverExe) -or !(Test-Path $clientExe)) { throw 'Drivers' }
-    if ((Get-Service usbipd).Status -ne 'Stopped') { throw 'Busy' }
+    Test-Components
     $all = @(State)
-    $bt = @($all | Where-Object { $_.InstanceId -like "$hardware\*" })
-    if ($bt.Count -ne 1 -or $bt[0].IsForced -or @($all | Where-Object PersistedGuid).Count) { throw 'Busy' }
-    $script:bus = $bt[0].BusId
-    $script:instance = $bt[0].InstanceId
-    if ($bus -notmatch '^[1-9]\d{0,4}-[1-9]\d{0,4}$') { throw 'Radio' }
-    $radio = @(Get-PnpDevice -PresentOnly -Class Bluetooth | Where-Object { $_.Service -eq 'BTHUSB' -and $_.Status -eq 'OK' })
-    if ($radio.Count -ne 1 -or (Get-PnpDeviceProperty -InstanceId $radio[0].InstanceId -KeyName DEVPKEY_Device_Parent).Data -ne $instance) { throw 'Radio' }
-    $script:physicalLocation = (Get-PnpDeviceProperty -InstanceId $instance -KeyName DEVPKEY_Device_LocationInfo).Data
-    if (!$physicalLocation) { throw 'Radio' }
+    if (@($all | Where-Object { $_.PersistedGuid -or $_.ClientIPAddress }).Count) { throw 'Busy' }
+    $chosen = Resolve-Radio $all
+    $script:product = $chosen.Product
+    $script:bus = $chosen.Bus
+    $script:hardware = $chosen.Hardware
+    $script:instance = $chosen.Instance
+    $script:mode = $chosen.Mode
+    $script:physicalLocation = $chosen.Location
     Find-Profiles $Fingerprint
     $ports = @(& $clientExe port)
     if ($LASTEXITCODE -or $ports.Count) { throw 'Busy' }
     if ($Inspect) { return }
-    $rule = Get-NetFirewallRule -PolicyStore ActiveStore -Name $config.Firewall
-    $blocked = ($rule | Get-NetFirewallPortFilter).LocalPort
-    if ($rule.Enabled -ne 'True' -or $rule.Action -ne 'Block' -or $rule.Direction -ne 'Inbound' -or
-        ($rule | Get-NetFirewallApplicationFilter).Program -ne $serverExe -or $blocked -notcontains '43240' -or
-        (Get-NetFirewallRule -PolicyStore ActiveStore -DisplayName usbipd).Enabled -ne 'False') { throw 'Firewall' }
+    if (@(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object {
+        $_.Enabled -eq 'True' -and $_.AllowLocalFirewallRules -ne 'False'
+    }).Count -ne 3) { throw 'Firewall' }
     if (Get-NetTCPConnection -LocalPort 43240 -ErrorAction SilentlyContinue | Where-Object State -ne TimeWait) { throw 'Busy' }
     $listener = @(Get-NetTCPConnection -State Listen -LocalAddress 127.0.0.1 -LocalPort $Port)
     if ($listener.Count -ne 1 -or $listener[0].OwningProcess -ne $Owner) { throw 'Relay' }
@@ -63,12 +56,28 @@ $attached = 0
 $bound = $false
 $server = $null
 $failed = $false
+$restartService = $false
+$ruleOwned = $false
+$ruleName = "NS2AudioBridge-$Session"
 $stage = 'Preflight'
 $restored = $true
 try {
     Check-Host
     if (Cancelled) { return }
+    $stage = 'Firewall'
+    New-NetFirewallRule -Name $ruleName -DisplayName 'NS2 Audio Bridge (session)' -Program $serverExe -Direction Inbound -Action Block -Protocol TCP -LocalPort 43240 -Profile Any -Enabled True | Out-Null
+    $ruleOwned = $true
+    $rule = Get-NetFirewallRule -PolicyStore ActiveStore -Name $ruleName
+    if ($rule.Action -ne 'Block' -or $rule.Enabled -ne 'True' -or $rule.Direction -ne 'Inbound' -or
+        ($rule | Get-NetFirewallApplicationFilter).Program -ne $serverExe -or
+        ($rule | Get-NetFirewallPortFilter).LocalPort -notcontains '43240') { throw 'Firewall' }
     $stage = 'Server'
+    if ((Get-Service usbipd).Status -eq 'Running') {
+        if (@(State | Where-Object { $_.PersistedGuid -or $_.ClientIPAddress }).Count) { throw 'Busy' }
+        $restartService = $true
+        Stop-Service usbipd
+    }
+    if ((Get-Service usbipd).Status -ne 'Stopped') { throw 'Busy' }
     $server = Start-Process -FilePath $serverExe -ArgumentList 'server usbipd:Port=43240' -WindowStyle Hidden -PassThru
     $until = (Get-Date).AddSeconds(25)
     while (!([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains 43240)) {
@@ -91,7 +100,7 @@ try {
     } finally { $client.Dispose() }
 
     $stage = 'Release'
-    Publish route "$bus $product"
+    Publish route "$bus $product $mode"
     $until = (Get-Date).AddSeconds(65)
     while (!(Test-Path "$dir\released")) {
         if ((Cancelled) -or (Get-Date) -gt $until) { throw 'Release' }
@@ -125,7 +134,7 @@ try {
     }
 } catch {
     $failed = $true
-    if ($_.Exception.Message -in @('Radio','Console','Busy','Firewall','Drivers','Input','Profile','Relay','Server')) {
+    if ($_.Exception.Message -in @('Radio','Console','Busy','Firewall','Drivers','Input','Profile','Relay','Server','Version')) {
         $stage = $_.Exception.Message
     }
     Publish error $stage
@@ -159,6 +168,12 @@ try {
     }
     try { Stop-Source } catch { $restored = $false }
     try { Stop-Markers } catch { $restored = $false }
+    if ($ruleOwned -and (!$server -or $server.HasExited)) {
+        try { Remove-NetFirewallRule -Name $ruleName -ErrorAction Stop } catch { $restored = $false }
+    }
+    if ($restartService) {
+        try { Start-Service usbipd } catch { $restored = $false }
+    }
     if ($restored) { Publish restored 'ok' } else { Publish recovery 'check' }
 }
 if ($failed -or !$restored) { exit 1 }

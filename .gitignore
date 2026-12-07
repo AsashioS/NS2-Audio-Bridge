@@ -16,6 +16,8 @@
 /tests/*
 !/tests/Bridge.Protocol.Tests/
 !/tests/Bridge.Transport.Tests/
+!/tests/Hardware.Tests.ps1
+!/package.ps1
 
 **/bin/
 **/obj/

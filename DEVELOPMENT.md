@@ -21,25 +21,39 @@ directory together. With a private x64 SDK installation, pass
 beside the executable. The normal launch opens an idle window. The optional
 `--connect` argument also starts a session.
 
+## Preview package and tests
+
+Build into a fresh output directory. The archive includes the runtime,
+documentation, GPL license and corresponding endpoint helper source. The
+package script refuses to replace an existing ZIP.
+
+```powershell
+./build.ps1 -LocalRuntime -Destination out/Preview-0.2.0
+./package.ps1
+dotnet run --project tests/Bridge.Protocol.Tests -c Release
+dotnet run --project tests/Bridge.Transport.Tests -c Release
+./tests/Hardware.Tests.ps1
+```
+
 ## Live transport requirements
 
-The current implementation supports one previously validated composite USB
-Bluetooth radio and one paired Switch 2 with a working Windows Audio Source
-device node. It does not set up initial pairing or install drivers.
-The Windows host expects usbipd-win 5.3.0 and usbip-win2 0.9.8.1 in their
-default locations. It checks for a stopped usbipd service, no shared USB
-devices, no occupied virtual ports and an existing inbound firewall block for
-the server on TCP 43240. The installer allow rule must be disabled. This
-preview assumes exclusive use of the local USB/IP tools during a session.
+The host expects usbipd-win 5.3.0 and usbip-win2 0.9.8.1 in their default
+locations. Install these separately. The Setup window checks the components
+and can request General Bonding and the Audio Source profile for a Switch 2.
+Only use these actions with a console you recognize. Windows controls pairing
+prompts. No device address or radio configuration file ships with the app.
 
-Hardware support is intentionally opt-in. A local, untracked
-`adapter.local.json` beside the executable supplies two string fields.
-`Hardware` is the validated composite parent's USB hardware ID without a
-serial number. `Firewall` names the existing firewall block rule.
-The app checks that this device is the active Bluetooth radio's parent.
-Do not substitute arbitrary IDs. The control-transfer correction in
-`AdapterSetup.cs` depends on the chipset, endpoints and original driver trace.
-Inspect those assumptions before enabling a new adapter.
+Hardware.ps1 resolves one present BTHUSB device to its USB/IP bus at runtime.
+A dedicated USB function or a composite parent with just that function can be
+selected. Mixed-function parents and occupied USB/IP sessions are rejected.
+The vendor setup correction in AdapterSetup.cs runs only for the matching
+driver family and recognized transfers. Standard controllers skip it. Automatic
+detection does not prove hardware compatibility.
+
+The host checks Windows Firewall, adds a temporary inbound block for the
+session server on TCP 43240 and verifies the rule before sharing the radio.
+It can pause an idle usbipd service and resumes it when the session ends.
+Do not share other USB devices during a session.
 
 Switching may briefly interrupt every Bluetooth peripheral. Save work and
 keep another input method available. Use **Stop** or close the window and let

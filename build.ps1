@@ -21,9 +21,10 @@ $lines = Get-Content -LiteralPath (Join-Path $WPods $wpFile)
 @($lines[80..87];$lines[123..246];'}') | Set-Content -Encoding UTF8 -LiteralPath "$work\wp-bt.inc"
 . "$WPods\native\common.ps1"
 Import-Msvc $kit
+Copy-Item -LiteralPath "$src\Endpoints.cpp" -Destination "$work\Endpoints.cpp" -Force
 Push-Location $work
 try {
-    & cl.exe /nologo /std:c++20 /EHsc /W4 /O2 /MT /DNOMINMAX /I. "$src\Endpoints.cpp" "/Fe:$Destination\Endpoints.exe" /link cfgmgr32.lib ole32.lib oleaut32.lib runtimeobject.lib Bthprops.lib
+    & cl.exe /nologo /std:c++20 /EHsc /W4 /O2 /MT /DNOMINMAX /I. Endpoints.cpp "/Fe:$Destination\Endpoints.exe" /link cfgmgr32.lib ole32.lib oleaut32.lib runtimeobject.lib Bthprops.lib
     if ($LASTEXITCODE) { throw 'Endpoint build failed' }
 } finally { Pop-Location }
 & "$fx\csc.exe" /nologo /target:exe /platform:x64 "/out:$Destination\AudioSession.exe" "/r:$sdk" "/r:$fx\System.Runtime.dll" "/r:$fx\System.Runtime.WindowsRuntime.dll" "/r:$fx\System.Runtime.InteropServices.WindowsRuntime.dll" "$src\AudioSession.cs"
@@ -35,7 +36,7 @@ $flags = @()
 if ($LocalRuntime) {
     $flags = @('-p:AppHostDotNetSearch=AppRelative','-p:AppHostRelativeDotNet=runtime')
 }
-& $Dotnet publish "$PSScriptRoot\src\Bridge.Desktop" -c Release --no-self-contained --disable-build-servers -m:1 -o $Destination @flags
+& $Dotnet publish "$PSScriptRoot\src\Bridge.Desktop" -c Release --no-self-contained --disable-build-servers -m:1 -p:DebugType=None -p:DebugSymbols=false -p:IncludeSourceRevisionInInformationalVersion=false -o $Destination @flags
 if ($LASTEXITCODE) { throw 'Desktop build failed' }
 if ($LocalRuntime) {
     $runtime = Split-Path (Get-Command $Dotnet).Source

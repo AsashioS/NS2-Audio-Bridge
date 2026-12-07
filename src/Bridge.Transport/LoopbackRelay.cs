@@ -18,13 +18,15 @@ public sealed class LoopbackRelay : IDisposable
     private readonly ConcurrentDictionary<uint, Transfer> pending = new();
     private readonly record struct Transfer(uint Pipe, int Size, uint? Cancel);
     private uint deviceId;
+    private bool restoreVendorSetup;
     private int changes;
     public int Changes => Volatile.Read(ref changes);
     public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
 
-    public LoopbackRelay(ReadOnlySpan<byte> address)
+    public LoopbackRelay(ReadOnlySpan<byte> address, bool restoreVendorSetup = false)
     {
         policy = new(address);
+        this.restoreVendorSetup = restoreVendorSetup;
     }
 
     public void Listen() => listener.Start(1);
@@ -51,14 +53,15 @@ public sealed class LoopbackRelay : IDisposable
     {
         Require(request.Length == 40 && Read32(request, 0) == 0x01118003 && Read32(request, 4) == 0 &&
                 Encoding.ASCII.GetString(request, 8, 32).TrimEnd('\0') == bus);
-        Require(response.Length == 312 && Read32(response, 300) == product && Read32(response, 296) == 3);
+        Require(response.Length == 312 && Read32(response, 300) == product && Read32(response, 296) is 2 or 3 or 5 or 6);
         uint b = Read32(response, 288), d = Read32(response, 292);
         Require(b is > 0 and <= 65535 && d is > 0 and <= 65535 && $"{b}-{d}" == bus);
         deviceId = b << 16 | d;
     }
 
-    public async Task RunAsync(string bus, uint product, CancellationToken ct)
+    public async Task RunAsync(string bus, uint product, CancellationToken ct, bool vendorSetup = false)
     {
+        restoreVendorSetup = vendorSetup;
         using var handshake = CancellationTokenSource.CreateLinkedTokenSource(ct);
         handshake.CancelAfter(TimeSpan.FromSeconds(90));
         var token = handshake.Token;
@@ -117,7 +120,7 @@ public sealed class LoopbackRelay : IDisposable
             int size = (int)Read32(header, 24), iso = (int)Read32(header, 32);
             Require(size is >= 0 and <= 4194304 && iso is >= -1 and <= 65536);
             var body = await Read(host, (dir == 0 ? size : 0) + Math.Max(iso, 0) * 16, ct);
-            if (ep == 0 && size == 4 && iso <= 0)
+            if (restoreVendorSetup && ep == 0 && size == 4 && iso <= 0)
                 AdapterSetup.Restore(header, dir);
             lock (gate)
             {

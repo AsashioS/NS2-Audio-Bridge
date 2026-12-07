@@ -9,9 +9,9 @@ static void Check(bool ok)
     if (!ok) throw new InvalidDataException("Unexpected transport behavior");
 }
 
-static LoopbackRelay Open(byte[] target)
+static LoopbackRelay Open(byte[] target, bool vendor = false)
 {
-    var relay = new LoopbackRelay(target);
+    var relay = new LoopbackRelay(target, vendor);
     byte[] request = new byte[40], response = new byte[312];
     Put(request, 0, 0x01118003);
     "7-9"u8.CopyTo(request.AsSpan(8));
@@ -51,9 +51,11 @@ static byte[] Header(uint command, uint sequence, uint direction, uint endpoint,
     return data;
 }
 
-using var test = Open([1,2,3,4,5,6]);
+using var test = Open([1,2,3,4,5,6], true);
 var read = Header(1, 1, 1, 0, 4);
 Convert.FromHexString("C201007010250400").CopyTo(read, 40);
+using var standard = Open([1,2,3,4,5,6]);
+Check((await Pump(standard, true, read)).SequenceEqual(read));
 byte[] normalized = [.. read];
 normalized[40] = 0xde;
 Check((await Pump(test, true, read)).SequenceEqual(normalized));

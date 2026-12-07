@@ -26,8 +26,8 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         var menu = new Forms.ContextMenuStrip();
-        menu.Items.Add("打开窗口", null, (_, _) => Restore());
-        menu.Items.Add("停止并退出", null, (_, _) => Close());
+        menu.Items.Add("Show window", null, (_, _) => Restore());
+        menu.Items.Add("Stop and exit", null, (_, _) => Close());
         tray.ContextMenuStrip = menu;
         tray.DoubleClick += (_, _) => Restore();
         StateChanged += (_, _) => { if (WindowState == WindowState.Minimized) Hide(); };
@@ -72,16 +72,17 @@ public partial class MainWindow : Window
         if (phase == "stopping") stopping = true;
         Heading.Text = phase switch
         {
-            "starting" => "正在准备蓝牙", "stopping" => "正在恢复蓝牙",
-            "opening" => "正在连接主机", "waiting" => "等待 Switch 2",
-            "playing" => "已连接 Switch 2", "error" => "需要检查", _ => "准备接收"
+            "starting" => "Preparing Bluetooth", "stopping" => "Restoring Bluetooth",
+            "opening" => "Connecting", "waiting" => "Waiting for Switch 2",
+            "playing" => "Switch 2 connected", "error" => "Action needed", _ => "Ready to connect"
         };
         Detail.Text = detail;
         tray.Text = "NS2 Audio Bridge · " + Heading.Text;
         Link.Stroke = new SolidColorBrush(playing ? Color.FromRgb(116,226,202) : Color.FromRgb(82,103,118));
-        Toggle.Content = stopping ? "正在停止…" : active == null ? "开始接收" :
-            phase == "starting" ? "取消启动" : "停止接收";
+        Toggle.Content = stopping ? "Stopping…" : active == null ? "Start receiving" :
+            phase == "starting" ? "Cancel" : "Stop receiving";
         Toggle.IsEnabled = !stopping;
+        SetupButton.IsEnabled = active == null;
         Reconnect.Visibility = phase is "waiting" or "opening" ? Visibility.Visible : Visibility.Collapsed;
         if (phase is "playing" or "waiting" or "opening")
         {
@@ -93,15 +94,15 @@ public partial class MainWindow : Window
 
     public async void Begin()
     {
-        if (active != null) return;
+        if (active != null || setupOpen) return;
         var session = new Session(Present);
         active = session;
         string? problem;
         try { problem = await session.Run(); }
-        catch { problem = "未能确认恢复，请检查 Windows 蓝牙设备"; }
+        catch { problem = "Check your Bluetooth devices in Windows Settings."; }
         active = null;
         stopping = false;
-        Present(problem == null ? "idle" : "error", problem ?? "已停止接收，蓝牙已恢复");
+        Present(problem == null ? "idle" : "error", problem ?? "Reception stopped. Bluetooth is back to normal.");
         if (exiting && problem == null) { Close(); return; }
         exiting = false;
         if (problem != null) Restore();
@@ -111,8 +112,19 @@ public partial class MainWindow : Window
     private void Stop()
     {
         if (active == null || stopping) return;
-        Present("stopping", "正在释放音频连接并恢复蓝牙");
+        Present("stopping", "Closing the audio session and restoring Bluetooth.");
         active.Stop();
+    }
+
+    private bool setupOpen;
+
+    private void Setup_Click(object sender, RoutedEventArgs e)
+    {
+        if (active != null || setupOpen) return;
+        setupOpen = true;
+        try { new SetupWindow { Owner = this }.ShowDialog(); }
+        finally { setupOpen = false; }
+        _ = RefreshOutput();
     }
 
     private void Toggle_Click(object sender, RoutedEventArgs e)

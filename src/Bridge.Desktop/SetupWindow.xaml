@@ -1,0 +1,70 @@
+<Window x:Class="Bridge.Desktop.SetupWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Setup · NS2 Audio Bridge" Width="518" Height="596"
+    WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+    FontFamily="Segoe UI" Foreground="#F4F8FA" Background="#11171C">
+  <Window.Resources>
+    <Style TargetType="TextBlock">
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="Foreground" Value="#C2D0D9"/>
+    </Style>
+    <Style x:Key="Section" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="16"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="#F4F8FA"/>
+      <Setter Property="Margin" Value="0,16,0,5"/>
+    </Style>
+    <Style TargetType="Button">
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Padding" Value="12,7"/>
+      <Setter Property="Foreground" Value="White"/>
+      <Setter Property="Background" Value="#2B3D48"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Surface" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" CornerRadius="7">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value="0.45"/></Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Opacity" Value="0.83"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+  <Grid Margin="24,18,24,22">
+    <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel>
+        <TextBlock Text="Set up this PC" FontSize="23" FontWeight="SemiBold" Foreground="White"/>
+        <TextBlock Style="{StaticResource Section}" Text="1   Install both USB/IP drivers"/>
+        <TextBlock Text="Use the x64 installers from the official releases below. Keep the default installation folders."/>
+        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+          <Button Content="usbipd-win 5.3.0 ↗" Click="Server_Click"/>
+          <Button Content="usbip-win2 0.9.8.1 ↗" Click="Client_Click" Margin="8,0,0,0"/>
+        </StackPanel>
+        <TextBlock Style="{StaticResource Section}" Text="2   Pair your Switch 2"/>
+        <TextBlock Text="In Windows, select Add device → Bluetooth. On Switch 2, open System Settings → Bluetooth Audio and select this PC. If the console reports a connection error, keep the entry and choose Find console."/>
+        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+          <Button Content="Bluetooth settings ↗" Click="Settings_Click"/>
+          <Button x:Name="Pair" Content="Find console" Click="Pair_Click" Margin="8,0,0,0"/>
+        </StackPanel>
+        <TextBlock Style="{StaticResource Section}" Text="3   Enable game audio"/>
+        <TextBlock Text="If the audio source is missing, enable it once. Windows may install its built-in Bluetooth audio profile."/>
+        <Button x:Name="Enable" Content="Enable audio source" Click="Enable_Click" HorizontalAlignment="Left" Margin="0,10,0,10" IsEnabled="False"/>
+      </StackPanel>
+    </ScrollViewer>
+    <Border Grid.Row="1" Padding="14,11" CornerRadius="9" Background="#20343A" Margin="0,10,0,14">
+      <TextBlock x:Name="Status" Foreground="#90E8D7" Text="Checking this PC…"/>
+    </Border>
+    <DockPanel Grid.Row="2">
+      <Button DockPanel.Dock="Right" Content="Done" Click="Done_Click" Background="#74E2CA" Foreground="#062B27" Width="88"/>
+      <Button x:Name="Check" Content="Check again" Click="Check_Click" HorizontalAlignment="Left"/>
+    </DockPanel>
+  </Grid>
+</Window>

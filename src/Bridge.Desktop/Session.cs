@@ -47,13 +47,13 @@ internal sealed class Session(Action<string,string> update)
         return Process.Start(start) ?? throw new IOException();
     }
 
-    private static async Task<(int Code, string Text)> Endpoint(string action, string? address = null)
+    internal static async Task<(int Code, string Text)> Endpoint(string action, string? address = null)
     {
         using var p = Child("Endpoints.exe", action);
         if (address != null) await p.StandardInput.WriteLineAsync(address);
         p.StandardInput.Close();
         var result = p.StandardOutput.ReadToEndAsync();
-        try { await p.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(24)); }
+        try { await p.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(action switch { "find" => 60, "pair" => 120, _ => 24 })); }
         catch (TimeoutException) { if (!p.HasExited) p.Kill(); throw; }
         return (p.ExitCode, (await result).Trim());
     }
@@ -66,20 +66,40 @@ internal sealed class Session(Action<string,string> update)
             if (text.Length > 0) return text;
         }
         catch { }
-        return "Windows 默认输出";
+        return "Windows default output";
     }
 
     private async Task<string> Probe()
     {
-        foreach (string file in new[] { "Endpoints.exe", "AudioSession.exe", "Radio.ps1", "Profiles.ps1", "adapter.local.json" })
-            if (!File.Exists(Tool(file))) throw new InvalidOperationException("缺少运行组件或本机适配器配置");
+        foreach (string file in new[] { "Endpoints.exe", "AudioSession.exe", "Radio.ps1", "Profiles.ps1", "Hardware.ps1" })
+            if (!File.Exists(Tool(file))) throw new InvalidOperationException("A component is missing. Extract the entire ZIP and try again.");
         var (code, text) = await Endpoint("probe");
         var devices = text.Split(['\r','\n'], StringSplitOptions.RemoveEmptyEntries);
-        if (code == 4) throw new InvalidOperationException("检测到多台已配对的 Switch 2");
+        if (code == 4) throw new InvalidOperationException("Only one paired Switch 2 is supported at a time.");
         if (code != 0 || devices.Length == 0 || devices.Any(d => d.Length != 12 || !d.All(Uri.IsHexDigit)))
-            throw new InvalidOperationException("请先在 Windows 中配对 Nintendo Switch 2");
+            throw new InvalidOperationException("Open Setup to pair your Nintendo Switch 2.");
         outputs.AddRange(devices.Skip(1).Distinct());
         return devices[0];
+    }
+
+    internal static async Task<int> Setup(string? target, bool enable)
+    {
+        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"))
+        {
+            UseShellExecute = enable, WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = !enable,
+            WorkingDirectory = AppContext.BaseDirectory
+        };
+        if (enable) start.Verb = "runas";
+        foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-File", Tool("Setup.ps1"),
+            "-Action", enable ? "Enable" : "Check" }) start.ArgumentList.Add(arg);
+        if (target != null)
+        {
+            start.ArgumentList.Add("-Fingerprint");
+            start.ArgumentList.Add(Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(target))));
+        }
+        using var process = await Task.Run(() => Process.Start(start) ?? throw new IOException());
+        await process.WaitForExitAsync();
+        return process.ExitCode;
     }
 
     private Process Elevate(string target, int port)
@@ -98,17 +118,18 @@ internal sealed class Session(Action<string,string> update)
 
     private string HostError() => (Has("error") ? File.ReadAllText(FilePath("error")) : "") switch
     {
-        "Busy" => "蓝牙适配器或 USB/IP 正在被其他程序使用",
-        "Radio" => "未找到匹配本机配置的蓝牙适配器",
-        "Input" => "无法确认蓝牙输入设备的重连状态",
-        "Drivers" => "请检查 USB/IP 组件是否已安装",
-        "Firewall" => "请检查本机 USB/IP 防火墙规则",
-        "Bind" => "蓝牙设备正被占用，请暂停播放和通话再试",
-        "Profile" => "Windows 蓝牙音源未就绪",
-        "Console" => "未能确认已配对的 Switch 2",
-        "Server" => "本机 USB/IP 服务未就绪",
-        "Attach" => "虚拟蓝牙接入失败",
-        _ => "蓝牙切换未完成，请检查本机配置"
+        "Busy" => "Another app is using Bluetooth or USB/IP. Close it and retry.",
+        "Radio" => "Use one USB Bluetooth radio with no unrelated functions.",
+        "Input" => "Check your Bluetooth input devices before switching.",
+        "Drivers" => "Open Setup to install the two required USB/IP drivers.",
+        "Version" => "Install the driver versions listed in Setup.",
+        "Firewall" => "Windows could not block external access to the local relay.",
+        "Bind" => "Bluetooth is busy. Pause playback and end calls, then retry.",
+        "Profile" => "Open Setup and enable the Switch 2 audio source.",
+        "Console" => "Could not verify the paired console. Open Setup.",
+        "Server" => "The local USB/IP server did not start.",
+        "Attach" => "The virtual adapter did not attach. Check the USB/IP drivers.",
+        _ => "Bluetooth could not switch. Open Setup to check this PC."
     };
 
     private async Task WaitFor(string flag, Process admin, Task? relay)
@@ -118,7 +139,7 @@ internal sealed class Session(Action<string,string> update)
         {
             stop.Token.ThrowIfCancellationRequested();
             if (Has("error") || admin.HasExited) throw new InvalidOperationException(HostError());
-            if (relay?.IsCompleted == true) throw new InvalidOperationException("本机转发连接已关闭");
+            if (relay?.IsCompleted == true) throw new InvalidOperationException("The local relay stopped. Check the adapter and retry.");
             if (Environment.TickCount64 > deadline) throw new TimeoutException();
             await Task.Delay(200, stop.Token);
         }
@@ -150,7 +171,7 @@ internal sealed class Session(Action<string,string> update)
     {
         while (!stop.IsCancellationRequested)
         {
-            Report("opening", "正在打开 Windows 音频接收");
+            Report("opening", "Opening the Windows audio connection.");
             using var player = Child("AudioSession.exe");
             await player.StandardInput.WriteLineAsync(target);
             var token = stop.Token;
@@ -162,21 +183,21 @@ internal sealed class Session(Action<string,string> update)
                 while (!token.IsCancellationRequested && !again.IsCompleted)
                 {
                     if (admin.HasExited || Has("error") || relay.IsCompleted)
-                        throw new InvalidOperationException("蓝牙转发已中断");
+                        throw new InvalidOperationException("The Bluetooth relay disconnected.");
                     await Task.WhenAny(line, again, Task.Delay(350, token));
                     if (!line.IsCompleted) continue;
                     string? state = await line;
                     if (state == null)
                     {
-                        Report("waiting", "音源暂时不可用，唤醒主机后点重试");
+                        Report("waiting", "Wake the console, then select Retry.");
                         while (!again.IsCompleted && !admin.HasExited && !relay.IsCompleted)
                             await Task.WhenAny(again, Task.Delay(400, token));
-                        if (!again.IsCompleted) throw new InvalidOperationException("蓝牙转发已中断");
+                        if (!again.IsCompleted) throw new InvalidOperationException("The Bluetooth relay disconnected.");
                         break;
                     }
-                    if (state == "Opened") Report("playing", "游戏声音由 Windows 默认输出播放");
+                    if (state == "Opened") Report("playing", "Game audio is routed to the Windows default output.");
                     else if (state is "Closed" or "Retry" or "Waiting")
-                        Report("waiting", "请唤醒主机，必要时在蓝牙音频中选择这台电脑");
+                        Report("waiting", "Wake the console. If needed, select this PC under Bluetooth Audio.");
                     line = player.StandardOutput.ReadLineAsync();
                 }
             }
@@ -203,7 +224,7 @@ internal sealed class Session(Action<string,string> update)
         string? issue = null;
         try
         {
-            Report("starting", "正在检查配对和音频输出");
+            Report("starting", "Checking pairing and audio outputs.");
             string console = await Probe();
             stop.Token.ThrowIfCancellationRequested();
             folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -213,48 +234,48 @@ internal sealed class Session(Action<string,string> update)
             Array.Reverse(wire);
             relay = new LoopbackRelay(wire);
             relay.Listen();
-            Report("starting", "请确认 Windows 管理员权限提示");
+            Report("starting", "Approve the Windows administrator prompt.");
             admin = await Task.Run(() => Elevate(console, relay.Port));
-            Report("starting", "正在检查蓝牙适配器和输入设备");
+            Report("starting", "Checking the adapter and input devices.");
             await WaitFor("route", admin, null);
             string[] route = File.ReadAllText(FilePath("route")).Split(' ');
-            pipe = relay.RunAsync(route[0], Convert.ToUInt32(route[1], 16), endRelay.Token);
+            pipe = relay.RunAsync(route[0], Convert.ToUInt32(route[1], 16), endRelay.Token, route.Length == 3 && route[2] == "vendor");
             released = outputs.Count > 0;
             if (released)
             {
-                Report("starting", "正在暂时断开蓝牙音频输出");
-                if (!await SwitchOutputs(false)) throw new InvalidOperationException("请暂停蓝牙音频或通话后重试");
+                Report("starting", "Temporarily disconnecting Bluetooth audio.");
+                if (!await SwitchOutputs(false)) throw new InvalidOperationException("Pause Bluetooth audio and end calls, then retry.");
             }
             stop.Token.ThrowIfCancellationRequested();
-            Report("starting", "正在切换蓝牙，外设会短暂断开");
+            Report("starting", "Switching Bluetooth. Devices will disconnect briefly.");
             Signal("released");
             await WaitFor("ready", admin, pipe);
             attached = true;
             if (released)
             {
-                Report("starting", "正在重新连接蓝牙音频输出");
-                if (!await SwitchOutputs(true)) Report("starting", "耳机未自动连接，将使用当前输出");
+                Report("starting", "Reconnecting Bluetooth audio.");
+                if (!await SwitchOutputs(true)) Report("starting", "Headphones are offline. Using the current output.");
             }
             await Receive(console, admin, pipe);
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-        catch (Win32Exception e) when (e.NativeErrorCode == 1223) { issue = "已取消管理员授权，蓝牙未切换"; }
+        catch (Win32Exception e) when (e.NativeErrorCode == 1223) { issue = "Administrator prompt canceled. Bluetooth is unchanged."; }
         catch (InvalidOperationException e) { issue = e.Message; }
-        catch (TimeoutException) { issue = "等待设备超时，请稍后重试"; }
-        catch (Exception e) { issue = "启动失败 · " + e.GetType().Name; }
+        catch (TimeoutException) { issue = "The device timed out. Try again."; }
+        catch (Exception e) { issue = "Could not start · " + e.GetType().Name; }
         finally
         {
-            Report("stopping", "正在恢复常规蓝牙，请稍候");
+            Report("stopping", "Restoring your Bluetooth devices. Please wait.");
             if (admin != null)
             {
                 if (attached && !admin.HasExited && released) await SwitchOutputs(false);
                 try { Signal("stop"); }
-                catch (IOException) { issue = "结束信号写入失败，请检查蓝牙状态"; }
+                catch (IOException) { issue = "Could not stop the session. Check Bluetooth in Windows Settings."; }
                 try { await admin.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(110)); }
-                catch (TimeoutException) { issue = "恢复时间较长，请检查 Windows 蓝牙状态"; }
-                if (!Has("restored")) issue = "未确认蓝牙恢复，请检查 Windows 设备状态";
+                catch (TimeoutException) { issue = "Restoration is taking longer than expected. Check Windows Settings."; }
+                if (!Has("restored")) issue = "Could not confirm recovery. Check Bluetooth in Windows Settings.";
                 if (released && admin.HasExited && !await SwitchOutputs(true))
-                    issue = "请在 Windows 中重新连接蓝牙音频输出";
+                    issue = "Reconnect your Bluetooth audio device in Windows Settings.";
                 admin.Dispose();
             }
             await endRelay.CancelAsync();

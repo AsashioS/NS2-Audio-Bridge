@@ -13,7 +13,7 @@ public partial class App : Application
         instance = new Mutex(true, @"Local\NS2AudioBridge.Desktop", out bool created);
         if (!created)
         {
-            MessageBox.Show("程序已运行，请从系统托盘打开。", "NS2 Audio Bridge");
+            MessageBox.Show("NS2 Audio Bridge is already running. Open it from the system tray.", "NS2 Audio Bridge");
             Shutdown();
             return;
         }

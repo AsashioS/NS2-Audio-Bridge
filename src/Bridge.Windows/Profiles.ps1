@@ -14,28 +14,33 @@ $sourceId = '00010001'
     0x35,6,0x19,0,0x19,9,1,3,9,0,9,0x35,8,0x35,6,0x19,0x11,13,9,1,4,9,3,0x11,9,0,0
 )
 
-function Find-Profiles([string]$fingerprint) {
-    $candidates = @(Get-PnpDevice -PresentOnly -Class Bluetooth | Where-Object {
-        $_.FriendlyName -ceq 'Nintendo Switch 2' -and $_.InstanceId -like 'BTHENUM\DEV_*'
+function Test-ConsoleId([string]$address,[string]$expected) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes($address.ToUpperInvariant()))).Replace('-','') -eq $expected }
+    finally { $sha.Dispose() }
+}
+
+function Find-Profiles([string]$fingerprint, [switch]$SourceOnly) {
+    $candidates = @($inventory | Where-Object {
+        $_.InstanceId -match '^BTHENUM\\DEV_([0-9a-f]{12})\\' -and (Test-ConsoleId $Matches[1] $fingerprint)
     })
     if ($candidates.Count -ne 1 -or $candidates[0].InstanceId -notmatch '^BTHENUM\\DEV_([0-9a-f]{12})\\') { throw 'Console' }
     $script:consoleId = $Matches[1].ToUpperInvariant()
-    $sha = [Security.Cryptography.SHA256]::Create()
-    try { $digest = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes($consoleId))).Replace('-','') }
-    finally { $sha.Dispose() }
-    if ($digest -ne $fingerprint) { throw 'Console' }
     $dev = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$btRoot\$consoleId")
     if (!$dev) { throw 'Console' }
     try {
         if ([Text.Encoding]::UTF8.GetString($dev.GetValue('Name')).Trim([char]0) -cne 'Nintendo Switch 2') { throw 'Console' }
         $radios = @($dev.GetSubKeyNames() | Where-Object { $_ -match '^ServicesFor[0-9a-f]{12}$' })
-        if ($radios.Count -ne 1) { throw 'Radio' }
-        $localId = $radios[0].Substring(11)
+        if (!$SourceOnly) {
+            if ($radios.Count -ne 1) { throw 'Radio' }
+            $localId = $radios[0].Substring(11)
+        }
     } finally { $dev.Dispose() }
     $script:sourcePath = "$btRoot\$consoleId\DynamicCachedServices"
     if (!(Test-Path -LiteralPath "HKLM:\$sourcePath")) { throw 'Profile' }
+    if ($SourceOnly) { return }
     $script:markers = @()
-    $inputs = @(Get-PnpDevice -PresentOnly -Class HIDClass | Where-Object {
+    $inputs = @($inventory | Where-Object {
         $_.Service -eq 'HidBth' -and $_.Status -eq 'OK' -and $_.InstanceId -like 'BTHENUM\{00001124-*'
     })
     foreach ($node in $inputs) {
@@ -112,11 +117,12 @@ function Wait-Source([bool]$virtual) {
     $restarted = $false
     do {
         Start-Sleep -Milliseconds 650
-        $rad = @(Get-PnpDevice -PresentOnly -InstanceId "$hardware\*" -ErrorAction SilentlyContinue | Where-Object Service -eq 'usbccgp')
+        $snapshot = @(Read-Inventory)
+        $rad = @($snapshot | Where-Object { $_.InstanceId -like "$hardware\*" -and $_.Service -in 'usbccgp','BTHUSB' })
         if ($rad.Count -ne 1) { continue }
-        $location = (Get-PnpDeviceProperty -InstanceId $rad[0].InstanceId -KeyName DEVPKEY_Device_LocationInfo).Data
+        $location = $rad[0].Location
         if (!$location -or (($location -eq $physicalLocation) -eq $virtual)) { continue }
-        $nodes = @(Get-PnpDevice -PresentOnly -InstanceId 'BTHENUM\{0000110a*' -ErrorAction SilentlyContinue | Where-Object {
+        $nodes = @($snapshot | Where-Object { $_.InstanceId -like 'BTHENUM\{0000110a*' -and
             $_.InstanceId -like "*$consoleId*" -and $_.Service -eq 'BthA2dp'
         })
         if ($nodes.Count -ne 1) { continue }
